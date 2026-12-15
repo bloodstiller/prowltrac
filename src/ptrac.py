@@ -90,39 +90,35 @@ def _build_flaw(
     if severity not in SEVERITIES:
         severity = "Informational"
 
+    flaw_id = generate_flaw_id(converted.title)
+
     flaw: Dict[str, Any] = {
         "title": converted.title,
         "severity": severity,
         "status": "Open",
         "subStatus": "",
-        "substatusCuid": None,
         "description": _paragraphs(converted.description_parts) or "<p>No description</p>",
         "recommendations": _paragraphs([converted.recommendation]),
         "references": _references_html(converted.references),
         "fields": _empty_scores(),
-        "risk_score": {"CVSS3_1": {"overall": 0, "vector": ""}},
-        "selectedScore": "",
-        "common_identifiers": {"CVE": [], "CWE": [], "code_samples": []},
+        "risk_score": {
+            "CVSS4": {"overall": 0, "vector": ""},
+            "CVSS3_1": {"overall": 0, "vector": ""},
+        },
+        "common_identifiers": {"CVE": [], "CWE": []},
         "tags": list(TAGS) + ([MANUAL_TAG] if converted.manual else []),
         "affected_assets": {},
-        "screenshots": [],
         "exhibits": [],
-        "subFindings": [],
-        "custom_fields": [],
-        "slaData": {},
-        # PlexTrac overwrites client_id and report_id on import; 0 is a
-        # placeholder so the field exists (avoids JS "undefined" → bigint error).
-        "client_id": 0,
-        "report_id": 0,
-        "report_name": report_name,
-        "flaw_id": generate_flaw_id(converted.title),
+        # id and flaw_id must both be present and equal; PlexTrac reads
+        # id as the finding's primary identifier (bigint).
+        "id": flaw_id,
+        "flaw_id": flaw_id,
         "doc_type": "flaw",
         "source": "plextrac",
         "visibility": "published",
         "doc_version": doc_version,
         "createdAt": now_ms,
         "closedAt": None,
-        "reopenedAt": None,
         "last_update": now_ms,
         "sev": SEVERITIES.index(severity),
         "assignedTo": None,
@@ -187,6 +183,7 @@ def build_ptrac(
                     "knownIps": [],
                     "operating_system": [],
                     "tags": list(TAGS),
+                    "fields": {},
                     "ports": {},
                     "parent_asset": None,
                 }
@@ -212,8 +209,7 @@ def build_ptrac(
             "name": report_name,
             "status": "Draft",
             "tags": list(TAGS),
-            "custom_fields": [],
-            "fields": {},
+            "custom_field": [],
             "start_date": None,
             "end_date": None,
             "exec_summary": {"custom_fields": []},
@@ -221,13 +217,16 @@ def build_ptrac(
             "reportType": "default",
         },
         "flaws_array": flaws,
-        "summary": {"ReportAssets": report_assets},
+        "summary": {
+            "ReportAssets": report_assets,
+            "ReportMedia": {},
+        },
         "evidence": [],
         "client_info": {
             "doc_type": "client",
             "name": client_name,
             "tags": list(TAGS),
-            "custom_fields": [],
+            "custom_field": [],
             "description": "Client for Prowler findings imported from a .ptrac export.",
             "poc": "",
             "poc_email": "",
