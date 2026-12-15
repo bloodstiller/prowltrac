@@ -141,6 +141,15 @@ Examples:
         help="Fail on malformed records rather than skipping them.",
     )
     parser.add_argument(
+        "--input-format",
+        choices=("auto", "csv", "json"),
+        default="auto",
+        help=(
+            "Input file format. auto: detect from extension and content (default). "
+            "csv: Prowler CSV (42-column format). json: Prowler OCSF JSON."
+        ),
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite existing output file.",
@@ -171,6 +180,23 @@ def _setup_logging(debug: bool) -> logging.Logger:
     handler.setFormatter(fmt)
     logger.addHandler(handler)
     return logger
+
+
+def _detect_format(path: Path) -> str:
+    """Detect whether the input file is Prowler CSV or OCSF JSON."""
+    if path.suffix.lower() == ".csv":
+        return "csv"
+    if path.suffix.lower() in (".json", ".ocsf"):
+        return "json"
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped[0] in ("{", "["):
+                return "json"
+            return "csv"
+    return "json"
 
 
 def _resolve_output(raw: str, force: bool) -> Path:
@@ -258,50 +284,61 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         status_filter.add(s)
 
-    # Parse OCSF input
-    from src.ocsf_parser import OCSFParser
+    # Detect input format
     from src.converter import (
         prowler_status, is_manual, check_key, group_findings,
         GROUPING_STRATEGIES,
     )
     from src.ptrac import build_ptrac, write_ptrac, validate_doc_version
 
-    parser = OCSFParser()
+    input_format = args.input_format
+    if input_format == "auto":
+        input_format = _detect_format(input_path)
+
     skipped = 0
+    print(f"Parsing: {input_path} (format: {input_format})")
 
-    print(f"Parsing: {input_path}")
     try:
-        # Read the raw JSON to count input records and handle strict mode
-        with open(input_path, "r", encoding="utf-8") as f:
-            raw_data = json.load(f)
+        if input_format == "csv":
+            from src.prowler_csv_parser import ProwlerCSVParser
 
-        if isinstance(raw_data, dict):
-            raw_records = [raw_data]
-        elif isinstance(raw_data, list):
-            raw_records = raw_data
+            csv_parser = ProwlerCSVParser()
+            findings = csv_parser.parse_file(str(input_path))
+            input_count = len(findings) + 0  # CSV parser already skips bad rows
         else:
-            print("Error: invalid OCSF format: expected object or array.", file=sys.stderr)
-            return 1
+            from src.ocsf_parser import OCSFParser
 
-        input_count = len(raw_records)
+            ocsf_parser = OCSFParser()
 
-        if args.strict:
-            # In strict mode, use parse_file which validates structure
-            findings = parser.parse_file(str(input_path))
-            skipped = input_count - len(findings)
-            if skipped > 0:
-                print(
-                    f"Error: {skipped} malformed record(s) in strict mode.",
-                    file=sys.stderr,
-                )
+            with open(input_path, "r", encoding="utf-8") as f:
+                raw_data = json.load(f)
+
+            if isinstance(raw_data, dict):
+                raw_records = [raw_data]
+            elif isinstance(raw_data, list):
+                raw_records = raw_data
+            else:
+                print("Error: invalid OCSF format: expected object or array.", file=sys.stderr)
                 return 1
-        else:
-            findings = parser.parse_file(str(input_path))
-            skipped = input_count - len(findings)
-            if skipped > 0:
-                logger.warning(
-                    "%d record(s) could not be parsed and were skipped.", skipped
-                )
+
+            input_count = len(raw_records)
+
+            if args.strict:
+                findings = ocsf_parser.parse_file(str(input_path))
+                skipped = input_count - len(findings)
+                if skipped > 0:
+                    print(
+                        f"Error: {skipped} malformed record(s) in strict mode.",
+                        file=sys.stderr,
+                    )
+                    return 1
+            else:
+                findings = ocsf_parser.parse_file(str(input_path))
+                skipped = input_count - len(findings)
+                if skipped > 0:
+                    logger.warning(
+                        "%d record(s) could not be parsed and were skipped.", skipped
+                    )
 
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
