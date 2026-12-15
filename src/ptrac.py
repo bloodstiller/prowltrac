@@ -80,7 +80,12 @@ def _asset_notes(resource: AffectedResource) -> str:
     return html.escape("; ".join(parts), quote=False)
 
 
-def _build_flaw(converted: GroupedFinding, doc_version: str, now_ms: int) -> Dict[str, Any]:
+def _build_flaw(
+    converted: GroupedFinding,
+    doc_version: str,
+    now_ms: int,
+    report_name: str = "",
+) -> Dict[str, Any]:
     severity = converted.severity
     if severity not in SEVERITIES:
         severity = "Informational"
@@ -90,19 +95,26 @@ def _build_flaw(converted: GroupedFinding, doc_version: str, now_ms: int) -> Dic
         "severity": severity,
         "status": "Open",
         "subStatus": "",
+        "substatusCuid": None,
         "description": _paragraphs(converted.description_parts) or "<p>No description</p>",
         "recommendations": _paragraphs([converted.recommendation]),
         "references": _references_html(converted.references),
         "fields": _empty_scores(),
         "risk_score": {"CVSS3_1": {"overall": 0, "vector": ""}},
-        "common_identifiers": {"CVE": [], "CWE": []},
+        "selectedScore": "",
+        "common_identifiers": {"CVE": [], "CWE": [], "code_samples": []},
         "tags": list(TAGS) + ([MANUAL_TAG] if converted.manual else []),
         "affected_assets": {},
         "screenshots": [],
         "exhibits": [],
         "subFindings": [],
         "custom_fields": [],
-        # Metadata PlexTrac normally generates on finding creation
+        "slaData": {},
+        # PlexTrac overwrites client_id and report_id on import; 0 is a
+        # placeholder so the field exists (avoids JS "undefined" → bigint error).
+        "client_id": 0,
+        "report_id": 0,
+        "report_name": report_name,
         "flaw_id": generate_flaw_id(converted.title),
         "doc_type": "flaw",
         "source": "plextrac",
@@ -110,6 +122,7 @@ def _build_flaw(converted: GroupedFinding, doc_version: str, now_ms: int) -> Dic
         "doc_version": doc_version,
         "createdAt": now_ms,
         "closedAt": None,
+        "reopenedAt": None,
         "last_update": now_ms,
         "sev": SEVERITIES.index(severity),
         "assignedTo": None,
@@ -155,7 +168,7 @@ def build_ptrac(
     flaws = []
 
     for group in group_findings(findings, strategy=strategy):
-        flaw = _build_flaw(group, doc_version, now_ms)
+        flaw = _build_flaw(group, doc_version, now_ms, report_name=report_name)
 
         for resource in group.resources:
             asset_name = resource.name
