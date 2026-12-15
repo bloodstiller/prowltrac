@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Prowler OCSF to PlexTrac PTRAC offline converter.
+Prowler to PlexTrac PTRAC offline converter.
 
-Converts Prowler OCSF JSON output into a PlexTrac-compatible .ptrac file
-for manual import. Operates entirely offline — no PlexTrac API access,
-credentials, or network connectivity required.
+Converts Prowler output (OCSF JSON, standard CSV, or compliance CSV) into a
+PlexTrac-compatible .ptrac file for manual import. Operates entirely offline —
+no PlexTrac API access, credentials, or network connectivity required.
 
 Copyright 2025 Prowltrac Contributors
 
@@ -39,14 +39,18 @@ def _parse_args(argv: Optional[List[str]] = None):
     parser = argparse.ArgumentParser(
         prog="prowltrac",
         description=(
-            "Prowler OCSF to PlexTrac PTRAC offline converter.\n\n"
-            "Converts Prowler OCSF JSON output into a PlexTrac-compatible .ptrac\n"
-            "file for manual import. No PlexTrac credentials or network access required."
+            "Prowler to PlexTrac PTRAC offline converter.\n\n"
+            "Converts Prowler output into a PlexTrac-compatible .ptrac file for\n"
+            "manual import. Accepts OCSF JSON, standard Prowler CSV (42-column,\n"
+            "comma-delimited), and Prowler compliance CSV (semicolon-delimited).\n"
+            "No PlexTrac credentials or network access required."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   %(prog)s --input prowler-output.ocsf.json --output assessment.ptrac
+  %(prog)s --input prowler-output.csv --output assessment.ptrac
+  %(prog)s --input prowler-cis_7.0_aws.csv --output compliance.ptrac --summary
   %(prog)s --input scan.json --output report.ptrac --severity critical,high,medium
   %(prog)s --input scan.json --output report.ptrac --group-by account-check --summary
   %(prog)s --input scan.json --dry-run --summary
@@ -56,7 +60,7 @@ Examples:
     parser.add_argument(
         "--input", "-i",
         required=True,
-        help="Input Prowler OCSF JSON file.",
+        help="Input Prowler file (OCSF JSON, standard CSV, or compliance CSV).",
     )
     parser.add_argument(
         "--output", "-o",
@@ -146,7 +150,8 @@ Examples:
         default="auto",
         help=(
             "Input file format. auto: detect from extension and content (default). "
-            "csv: Prowler CSV (42-column format). json: Prowler OCSF JSON."
+            "csv: Prowler CSV (standard or compliance, delimiter auto-detected). "
+            "json: Prowler OCSF JSON."
         ),
     )
     parser.add_argument(

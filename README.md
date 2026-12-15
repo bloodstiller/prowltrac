@@ -1,15 +1,15 @@
 # Prowltrac
 
-**Prowler OCSF to PlexTrac Import Tool**
+**Prowler to PlexTrac Import Tool**
 
-A comprehensive tool for converting [Prowler](https://prowler.com/) security findings in OCSF format into [PlexTrac](https://plextrac.com/) for vulnerability management and reporting. Supports both fully offline `.ptrac` export and online API import.
+A comprehensive tool for converting [Prowler](https://prowler.com/) security findings into [PlexTrac](https://plextrac.com/) for vulnerability management and reporting. Supports both fully offline `.ptrac` export and online API import.
 
 ## Features
 
-- **Fully Offline PTRAC Conversion**: Convert Prowler OCSF JSON to PlexTrac `.ptrac` files without credentials, API access, or network connectivity
+- **Fully Offline PTRAC Conversion**: Convert Prowler output to PlexTrac `.ptrac` files without credentials, API access, or network connectivity
+- **Multiple Input Formats**: Accepts Prowler OCSF JSON, standard CSV (42-column, comma-delimited), and compliance CSV (semicolon-delimited) — format and delimiter auto-detected
 - **Intelligent Deduplication**: Consolidate findings by security check — a check that fails on 40 resources becomes one finding with 40 affected assets
 - **Multiple Grouping Strategies**: Group by check (default), account+check, resource+check, or no grouping
-- **Full OCSF Support**: Parses Prowler OCSF JSON files with proper field mapping (AWS, Azure, GCP)
 - **Advanced Filtering**: Filter by severity (Critical/High/Medium/Low/Informational), status (FAIL/MANUAL/PASS), and combinations
 - **Smart Asset Management**: Automatically creates and maps cloud account assets
 - **Clean Data Extraction**: Preserves recommendations, references, remediation commands, and compliance mappings from source data
@@ -21,12 +21,23 @@ A comprehensive tool for converting [Prowler](https://prowler.com/) security fin
 
 ### Offline Conversion (Recommended)
 
-Convert Prowler OCSF output to a `.ptrac` file for manual PlexTrac import — no credentials or network access required:
+Convert Prowler output to a `.ptrac` file for manual PlexTrac import — no credentials or network access required. The input format (JSON, standard CSV, or compliance CSV) is auto-detected:
 
 ```bash
+# From OCSF JSON
 python prowltrac.py \
     --input prowler-output.ocsf.json \
     --output assessment.ptrac
+
+# From standard Prowler CSV
+python prowltrac.py \
+    --input prowler-output.csv \
+    --output assessment.ptrac
+
+# From Prowler compliance CSV (e.g. CIS benchmarks)
+python prowltrac.py \
+    --input prowler-output-cis_7.0_aws.csv \
+    --output compliance.ptrac
 ```
 
 With severity filtering and processing summary:
@@ -92,20 +103,21 @@ export PLEXTRAC_PASSWORD="your-password"
 
 ## Offline Converter CLI (`prowltrac.py`)
 
-The offline converter takes Prowler OCSF JSON output, deduplicates and consolidates findings by security check, and generates a valid `.ptrac` file for manual import into PlexTrac.
+The offline converter takes Prowler output (OCSF JSON, standard CSV, or compliance CSV), deduplicates and consolidates findings by security check, and generates a valid `.ptrac` file for manual import into PlexTrac.
 
 ### Usage
 
 ```bash
-python prowltrac.py --input <ocsf-file> --output <ptrac-file> [options]
+python prowltrac.py --input <prowler-file> --output <ptrac-file> [options]
 ```
 
 ### Options
 
 | Option | Description |
 |--------|-------------|
-| `--input`, `-i` | Input Prowler OCSF JSON file (required) |
+| `--input`, `-i` | Input Prowler file — OCSF JSON, standard CSV, or compliance CSV (required) |
 | `--output`, `-o` | Destination `.ptrac` file (required unless `--dry-run`) |
+| `--input-format` | Input format: `auto` (default), `csv`, `json`. Auto-detection uses file extension and content |
 | `--severity` | Comma-separated severity filter: `critical,high,medium,low,informational` |
 | `--status` | Finding status filter (default: `FAIL`). Comma-separated: `FAIL,MANUAL,PASS` |
 | `--group-by` | Grouping strategy: `check` (default), `account-check`, `resource-check`, `none` |
@@ -116,7 +128,7 @@ python prowltrac.py --input <ocsf-file> --output <ptrac-file> [options]
 | `--plextrac-version` | Target PlexTrac instance version (`X.Y.Z`) for best import compatibility |
 | `--summary` | Display processing statistics |
 | `--dry-run` | Parse, filter, and consolidate without generating a file |
-| `--strict` | Fail on malformed records rather than skipping them |
+| `--strict` | Fail on malformed records rather than skipping them (JSON only) |
 | `--force` | Overwrite existing output file |
 | `--debug` | Enable detailed diagnostic logging |
 | `--version`, `-V` | Display version |
@@ -124,10 +136,27 @@ python prowltrac.py --input <ocsf-file> --output <ptrac-file> [options]
 ### Examples
 
 ```bash
-# Basic conversion — all FAIL findings, grouped by check
+# Basic conversion from OCSF JSON — all FAIL findings, grouped by check
 python prowltrac.py \
     --input prowler-output.ocsf.json \
     --output assessment.ptrac
+
+# From standard Prowler CSV (format auto-detected)
+python prowltrac.py \
+    --input prowler-output.csv \
+    --output assessment.ptrac
+
+# From Prowler compliance CSV (semicolon-delimited, auto-detected)
+python prowltrac.py \
+    --input prowler-cis_7.0_aws.csv \
+    --output cis-compliance.ptrac \
+    --summary
+
+# Explicit format override (useful for non-standard file extensions)
+python prowltrac.py \
+    --input findings.dat \
+    --output assessment.ptrac \
+    --input-format csv
 
 # Filter to critical and high severity with processing summary
 python prowltrac.py \
@@ -142,7 +171,7 @@ python prowltrac.py \
     --output per-account.ptrac \
     --group-by account-check
 
-# No consolidation — one finding per OCSF record
+# No consolidation — one finding per record
 python prowltrac.py \
     --input scan.ocsf.json \
     --output ungrouped.ptrac \
@@ -209,12 +238,26 @@ Prowler OCSF Processing Summary
   Output: assessment.ptrac
 ```
 
+### Supported Input Formats
+
+The converter accepts three Prowler output formats:
+
+| Format | Description | Delimiter | Auto-detected by |
+|--------|-------------|-----------|------------------|
+| **OCSF JSON** | Prowler's JSON-OCSF output | N/A | `.json` / `.ocsf` extension, or content starts with `{` / `[` |
+| **Standard CSV** | Prowler's 42-column CSV output | Comma | `.csv` extension with `CHECK_ID`, `SEVERITY`, `STATUS` headers |
+| **Compliance CSV** | Prowler's compliance scan output (e.g. CIS benchmarks) | Semicolon | `.csv` extension with `REQUIREMENTS_ID`, `CHECKID`, `STATUS` headers |
+
+For compliance CSVs that lack a `SEVERITY` column, severity is derived from the CIS profile level:
+- **Level 1** (baseline controls) → High
+- **Level 2** (defence-in-depth) → Medium
+
 ### Supported Prowler Versions
 
-The converter supports Prowler's JSON-OCSF output format. Tested with:
+Tested with:
 - Prowler v3.x (older OCSF format with `unmapped` section)
 - Prowler v4.x (OCSF format with `finding_info`, `remediation`)
-- Prowler v5.x (current OCSF format)
+- Prowler v5.x (current OCSF format, standard CSV, and compliance CSV)
 
 Both `metadata.event_code` and `unmapped.CheckId` are used for check identification, so older and newer Prowler output formats are both handled.
 
