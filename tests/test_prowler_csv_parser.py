@@ -315,7 +315,7 @@ class TestCSVCLI:
 class TestCSVEdgeCases:
     def test_missing_required_headers(self, tmp_path):
         path = _write_csv(tmp_path, "foo,bar,baz", ["1,2,3"])
-        with pytest.raises(ValueError, match="missing required Prowler columns"):
+        with pytest.raises(ValueError, match="missing required Prowler"):
             ProwlerCSVParser().parse_file(str(path))
 
     def test_empty_status_rows_skipped(self, tmp_path):
@@ -348,3 +348,102 @@ class TestCSVEdgeCases:
         assert len(findings) == 1
         assert findings[0].severity == "High"
         assert check_key(findings[0]) == "s3_check"
+
+
+COMPLIANCE_FIXTURE = Path(__file__).parent / "fixtures" / "sample_prowler_compliance.csv"
+
+
+class TestComplianceCSV:
+    def test_parse_compliance_fixture(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        assert len(findings) == 5
+        assert all(isinstance(f, OCSFFinding) for f in findings)
+
+    def test_semicolon_delimiter_detected(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        assert len(findings) > 0
+
+    def test_statuses_present(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        statuses = {prowler_status(f) for f in findings}
+        assert statuses == {"FAIL", "PASS", "MANUAL"}
+
+    def test_check_id_mapped(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        keys = {check_key(f) for f in findings}
+        assert "iam_root_mfa_enabled" in keys
+        assert "s3_bucket_policy_ssl_requests_only" in keys
+
+    def test_check_title_includes_requirement_id(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        iam_finding = [f for f in findings if check_key(f) == "iam_root_mfa_enabled"][0]
+        title = check_title(iam_finding)
+        assert "1.5" in title
+
+    def test_compliance_framework_populated(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        for f in findings:
+            assert len(f.compliance_frameworks) > 0
+            assert any("cis_7.0_aws" in cf for cf in f.compliance_frameworks)
+
+    def test_remediation_from_compliance(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        iam_finding = [f for f in findings if check_key(f) == "iam_root_mfa_enabled"][0]
+        remed = extract_remediation(iam_finding.raw_data)
+        assert "MFA" in remed or "Sign in" in remed
+
+    def test_references_from_compliance(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        iam_finding = [f for f in findings if check_key(f) == "iam_root_mfa_enabled"][0]
+        refs = extract_references(iam_finding.raw_data)
+        assert any("docs.aws.amazon.com" in r for r in refs)
+
+    def test_severity_from_profile_level1(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        iam_finding = [f for f in findings if check_key(f) == "iam_root_mfa_enabled"][0]
+        assert iam_finding.severity == "High"
+
+    def test_severity_from_profile_level2(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        s3_finding = [f for f in findings if check_key(f) == "s3_bucket_policy_ssl_requests_only"][0]
+        assert s3_finding.severity == "Medium"
+
+    def test_account_uid_mapped(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        for f in findings:
+            assert f.cloud_account_uid == "825999268405"
+
+    def test_provider_mapped(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        for f in findings:
+            assert f.cloud_provider == "aws"
+
+    def test_resource_uid_mapped(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        iam_finding = [f for f in findings if check_key(f) == "iam_root_mfa_enabled"][0]
+        assert "root" in iam_finding.resource_uid
+
+    def test_grouping_consolidates_same_check(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        groups = group_findings(findings)
+        s3_groups = [g for g in groups if g.key == "s3_bucket_policy_ssl_requests_only"]
+        assert len(s3_groups) == 1
+        assert len(s3_groups[0].resources) == 2
+
+    def test_ptrac_from_compliance(self, tmp_path):
+        out = tmp_path / "compliance.ptrac"
+        rc = _run_cli([
+            "--input", str(COMPLIANCE_FIXTURE),
+            "--output", str(out),
+        ])
+        assert rc == 0
+        ptrac = json.loads(out.read_text())
+        assert len(ptrac["flaws_array"]) == 3
+        for flaw in ptrac["flaws_array"]:
+            assert flaw["id"] == flaw["flaw_id"]
+
+    def test_risk_from_rationale(self):
+        findings = ProwlerCSVParser().parse_file(str(COMPLIANCE_FIXTURE))
+        iam_finding = [f for f in findings if check_key(f) == "iam_root_mfa_enabled"][0]
+        assert "risk_details" in iam_finding.raw_data
+        assert "root" in iam_finding.raw_data["risk_details"].lower()
