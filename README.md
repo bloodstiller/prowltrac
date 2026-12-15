@@ -2,46 +2,63 @@
 
 **Prowler OCSF to PlexTrac Import Tool**
 
-A comprehensive tool for importing [Prowler](https://prowler.com/) security findings in OCSF format into [PlexTrac](https://plextrac.com/) for vulnerability management and reporting.
+A comprehensive tool for converting [Prowler](https://prowler.com/) security findings in OCSF format into [PlexTrac](https://plextrac.com/) for vulnerability management and reporting. Supports both fully offline `.ptrac` export and online API import.
 
 ## Features
 
-- **Full OCSF Support**: Parses Prowler OCSF JSON files with proper field mapping
-- **Advanced Filtering**: Filter by severity (Critical/High/Medium/Low), status (FAIL/PASS), and combinations
-- **Smart Asset Management**: Automatically creates and maps cloud account assets (AWS, Azure, GCP)
-- **Duplicate Handling**: Detects and gracefully handles duplicate findings
-- **Clean Data Extraction**: Properly extracts recommendations and references from OCSF data
-- **Two Interfaces**: Menu-driven interactive mode and CLI mode for automation
-- **Enhanced Authentication**: Token caching, MFA support, debug logging
+- **Fully Offline PTRAC Conversion**: Convert Prowler OCSF JSON to PlexTrac `.ptrac` files without credentials, API access, or network connectivity
+- **Intelligent Deduplication**: Consolidate findings by security check — a check that fails on 40 resources becomes one finding with 40 affected assets
+- **Multiple Grouping Strategies**: Group by check (default), account+check, resource+check, or no grouping
+- **Full OCSF Support**: Parses Prowler OCSF JSON files with proper field mapping (AWS, Azure, GCP)
+- **Advanced Filtering**: Filter by severity (Critical/High/Medium/Low/Informational), status (FAIL/MANUAL/PASS), and combinations
+- **Smart Asset Management**: Automatically creates and maps cloud account assets
+- **Clean Data Extraction**: Preserves recommendations, references, remediation commands, and compliance mappings from source data
+- **Professional Finding Content**: Titles describe the observed failure, not the expected state; descriptions include expectation, observation, impact, and affected resources
+- **Multiple Output Formats**: `.ptrac` (rich per-asset detail), CSV (PlexTrac template format), and online API import
+- **Processing Statistics**: Summary of input records, filtered findings, consolidated findings, and unique resources
 
 ## Quick Start
 
-### Menu Interface (Interactive)
+### Offline Conversion (Recommended)
+
+Convert Prowler OCSF output to a `.ptrac` file for manual PlexTrac import — no credentials or network access required:
+
+```bash
+python prowltrac.py \
+    --input prowler-output.ocsf.json \
+    --output assessment.ptrac
+```
+
+With severity filtering and processing summary:
+
+```bash
+python prowltrac.py \
+    --input aws-scan.ocsf.json \
+    --output aws-assessment.ptrac \
+    --severity critical,high,medium \
+    --group-by check \
+    --summary
+```
+
+Upload the `.ptrac` file into PlexTrac:
+- **Existing report**: Findings tab → Add Findings → File Imports → source "PlexTrac" → select the file
+- **New report**: Reports → Import Report → choose client → drop the file
+
+### Online API Import
+
+For direct import into a PlexTrac instance with API access:
+
+```bash
+python simple_import.py prowler-findings.ocsf.json \
+    --client-id 123 \
+    --report-name "Security Review" \
+    --filter critical-high
+```
+
+### Interactive Mode
 
 ```bash
 python menu_import.py [--debug]
-```
-
-Features a user-friendly menu system for:
-- File selection with metadata
-- Visual filtering options  
-- Client/report selection with search
-- Real-time import progress
-
-### CLI Interface (Automation)
-
-```bash
-# Import FAIL findings (default)
-python simple_import.py prowler-findings.ocsf.json
-
-# Import with specific filters
-python simple_import.py prowler-findings.ocsf.json --filter critical-high
-
-# Fully automated import
-python simple_import.py prowler-findings.ocsf.json \
-  --client-id 123 \
-  --report-name "Security Review" \
-  --filter fail-critical-high
 ```
 
 ## Installation
@@ -49,7 +66,7 @@ python simple_import.py prowler-findings.ocsf.json \
 ### Requirements
 
 - Python 3.8+
-- PlexTrac instance with API access
+- No PlexTrac instance required for offline conversion
 
 ### Setup
 
@@ -59,15 +76,171 @@ git clone <repository-url>
 cd prowltrac
 
 # Install dependencies
-pip install -r requirements.txt
+pip install -e .
 
-# Set up environment variables (optional)
+# Optional: install test dependencies
+pip install -e ".[test]"
+```
+
+For online API import, set PlexTrac credentials:
+
+```bash
 export PLEXTRAC_URL="https://yourapp.plextrac.com"
 export PLEXTRAC_USERNAME="your-username"
 export PLEXTRAC_PASSWORD="your-password"
 ```
 
-## CLI Usage
+## Offline Converter CLI (`prowltrac.py`)
+
+The offline converter takes Prowler OCSF JSON output, deduplicates and consolidates findings by security check, and generates a valid `.ptrac` file for manual import into PlexTrac.
+
+### Usage
+
+```bash
+python prowltrac.py --input <ocsf-file> --output <ptrac-file> [options]
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--input`, `-i` | Input Prowler OCSF JSON file (required) |
+| `--output`, `-o` | Destination `.ptrac` file (required unless `--dry-run`) |
+| `--severity` | Comma-separated severity filter: `critical,high,medium,low,informational` |
+| `--status` | Finding status filter (default: `FAIL`). Comma-separated: `FAIL,MANUAL,PASS` |
+| `--group-by` | Grouping strategy: `check` (default), `account-check`, `resource-check`, `none` |
+| `--deduplicate` | Enable finding consolidation (default: enabled) |
+| `--no-deduplicate` | Disable finding consolidation (equivalent to `--group-by none`) |
+| `--report-name` | Custom PlexTrac report name |
+| `--client-name` | Client name in the PTRAC file |
+| `--plextrac-version` | Target PlexTrac instance version (`X.Y.Z`) for best import compatibility |
+| `--summary` | Display processing statistics |
+| `--dry-run` | Parse, filter, and consolidate without generating a file |
+| `--strict` | Fail on malformed records rather than skipping them |
+| `--force` | Overwrite existing output file |
+| `--debug` | Enable detailed diagnostic logging |
+| `--version`, `-V` | Display version |
+
+### Examples
+
+```bash
+# Basic conversion — all FAIL findings, grouped by check
+python prowltrac.py \
+    --input prowler-output.ocsf.json \
+    --output assessment.ptrac
+
+# Filter to critical and high severity with processing summary
+python prowltrac.py \
+    --input aws-scan.ocsf.json \
+    --output aws-assessment.ptrac \
+    --severity critical,high \
+    --summary
+
+# Group by account and check (separate finding per account)
+python prowltrac.py \
+    --input multi-account-scan.ocsf.json \
+    --output per-account.ptrac \
+    --group-by account-check
+
+# No consolidation — one finding per OCSF record
+python prowltrac.py \
+    --input scan.ocsf.json \
+    --output ungrouped.ptrac \
+    --group-by none
+
+# Dry run to preview what would be generated
+python prowltrac.py \
+    --input scan.ocsf.json \
+    --dry-run \
+    --severity critical,high,medium \
+    --summary
+
+# Set PlexTrac version for best import compatibility
+python prowltrac.py \
+    --input scan.ocsf.json \
+    --output report.ptrac \
+    --plextrac-version 2.10.1 \
+    --report-name "Q4 Cloud Security Assessment" \
+    --client-name "ACME Corp"
+```
+
+### Deduplication Behaviour
+
+Prowler may report the same security weakness across multiple AWS accounts, regions, availability zones, and resources. The converter consolidates these into a single PlexTrac finding per security check.
+
+**Example**: Three `s3_bucket_versioning` failures across two accounts and three buckets become ONE PlexTrac finding titled "S3 Bucket Versioning Disabled" with all three resources listed as affected assets.
+
+The deduplication key is `metadata.event_code` (the Prowler check identifier), with documented fallbacks when unavailable. Findings are never grouped by fuzzy title matching or by service name alone.
+
+**Rules**:
+- PASS and FAIL observations are never grouped together
+- MANUAL checks are kept separate from automated FAIL results
+- Each unique affected resource is preserved
+- Duplicate resources (same resource reported multiple times for the same check) are listed only once
+- Running the same input twice produces the same output (deterministic)
+
+### Grouping Strategies
+
+| Strategy | Description |
+|----------|-------------|
+| `check` | Same security check across all accounts, regions, and resources (default) |
+| `account-check` | Same check within the same cloud account; different accounts get separate findings |
+| `resource-check` | Same check on the same resource identity |
+| `none` | No consolidation; one finding per OCSF record |
+
+### Processing Summary
+
+With `--summary`, the converter displays statistics:
+
+```
+Prowler OCSF Processing Summary
+========================================
+  Input records:              2,450
+  Failed findings:            1,120
+  Manual checks:                 15
+  Passed (excluded):          1,315
+  Filtered findings:            830
+  Unique security checks:      145
+  Consolidated findings:        145
+  Unique affected resources:    690
+  Duplicate observations:       140
+  Skipped records:                0
+
+  Output: assessment.ptrac
+```
+
+### Supported Prowler Versions
+
+The converter supports Prowler's JSON-OCSF output format. Tested with:
+- Prowler v3.x (older OCSF format with `unmapped` section)
+- Prowler v4.x (OCSF format with `finding_info`, `remediation`)
+- Prowler v5.x (current OCSF format)
+
+Both `metadata.event_code` and `unmapped.CheckId` are used for check identification, so older and newer Prowler output formats are both handled.
+
+### PlexTrac Import
+
+The `.ptrac` file can be imported into PlexTrac two ways:
+
+1. **Into an existing report**: Findings tab → Add Findings → File Imports → Import source "PlexTrac" → select the file
+2. **As a new report**: Reports → Import Report → choose client → drop the file
+
+The file format follows [PlexTrac-Labs' own JSON → .ptrac converter](https://github.com/PlexTrac-Labs/checkmarx-sca-json-to-ptrac-parser). Each finding includes:
+- Title, severity, status, description, recommendations, references
+- Affected assets with per-resource evidence notes
+- CVSS/risk score placeholders
+- Tags (`prowler`, `manual-check` where applicable)
+- PlexTrac metadata (`flaw_id`, `doc_type`, `doc_version`, `data` array)
+
+### Known Limitations
+
+- The `--plextrac-version` flag improves import compatibility with specific PlexTrac instances. If omitted, a default version (`2.0.0`) is used which works for most instances.
+- OCSF records with only the first resource in a multi-resource record are extracted by the parser. Each resource appears as a separate OCSF record in Prowler output, so this is normally not a limitation.
+- Very large OCSF files (100k+ records) are processed in memory. For extremely large files, consider splitting the Prowler output first.
+
+---
+
+## Online Import CLI (`simple_import.py`)
 
 ### Basic Usage
 

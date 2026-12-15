@@ -25,6 +25,7 @@ from .converter import MANUAL_TAG, AffectedResource, GroupedFinding, group_findi
 from .ocsf_parser import OCSFFinding
 
 SEVERITIES = ["Critical", "High", "Medium", "Low", "Informational"]
+DEFAULT_DOC_VERSION = "2.0.0"
 TAGS = ["prowler"]
 
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -129,10 +130,13 @@ def build_ptrac(
     *,
     report_name: str,
     client_name: str,
-    doc_version: str,
+    doc_version: Optional[str] = None,
     now: Optional[float] = None,
+    strategy: str = "check",
 ) -> Dict[str, Any]:
     """Build a .ptrac document (as a dict) from OCSF findings."""
+    if doc_version is None:
+        doc_version = DEFAULT_DOC_VERSION
     if not validate_doc_version(doc_version):
         raise ValueError(
             f"Invalid PlexTrac version {doc_version!r}: expected X.Y.Z "
@@ -145,7 +149,7 @@ def build_ptrac(
     asset_ids: Dict[str, str] = {}  # asset name -> synthetic id
     flaws = []
 
-    for group in group_findings(findings):
+    for group in group_findings(findings, strategy=strategy):
         flaw = _build_flaw(group, doc_version, now_ms)
 
         for resource in group.resources:

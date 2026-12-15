@@ -434,8 +434,114 @@ def failure_title(members: List[OCSFFinding]) -> str:
     return f"{FAILED_CONTROL_PREFIX}{check_title(members[0])}"
 
 
-def group_findings(ocsf_findings: List[OCSFFinding]) -> List[GroupedFinding]:
-    """Group Prowler FAIL (and MANUAL) results by check: one finding, many resources.
+GROUPING_STRATEGIES = ("check", "account-check", "resource-check", "none")
+
+
+def _group_key(finding: OCSFFinding, strategy: str) -> str:
+    """Build the grouping key for a finding under the chosen strategy."""
+    ck = check_key(finding)
+    if strategy == "check":
+        return ck
+    if strategy == "account-check":
+        acct = finding.cloud_account_uid or "unknown-account"
+        return f"{acct}::{ck}"
+    if strategy == "resource-check":
+        res = finding.resource_uid or finding.resource_name or "unknown-resource"
+        return f"{res}::{ck}"
+    # "none" — every finding is its own group
+    raw = finding.raw_data or {}
+    uid = _dig(raw, "finding_info", "uid") or id(finding)
+    return f"{uid}::{ck}::{finding.resource_uid or ''}::{finding.cloud_account_uid or ''}"
+
+
+def _build_grouped(
+    group_id: tuple,
+    members: List[OCSFFinding],
+    title_owner: Dict[str, tuple],
+) -> GroupedFinding:
+    """Build a single GroupedFinding from a list of members sharing a group key."""
+    key, manual = group_id
+    first = members[0]
+    worst = min(members, key=lambda f: _SEVERITY_RANK.get(f.severity, len(_SEVERITY_RANK)))
+
+    expected = check_title(first)
+    title = f"{MANUAL_PREFIX}{expected}" if manual else failure_title(members)
+    if title_owner.setdefault(title, group_id) != group_id:
+        title = f"{title} ({key})"
+
+    resources: Dict[str, AffectedResource] = {}
+    for member in members:
+        res = _resource_for(member)
+        if res.name in resources:
+            existing = resources[res.name]
+            if res.detail and res.detail not in existing.detail:
+                existing.detail = "; ".join(filter(None, [existing.detail, res.detail]))
+        else:
+            resources[res.name] = res
+
+    description = _check_description(first)
+    expectation = expected if not description else f"{expected}. {description}"
+    parts: List[str] = []
+    if manual:
+        parts.append(MANUAL_NOTICE)
+        parts.append(f"**Control to Verify**: {expectation}")
+    else:
+        parts.append(f"**Security Control Expects**: {expectation}")
+        observed = _unique(failure_statement(m) for m in members)
+        if observed:
+            parts.append(
+                "**Prowler Observed (FAIL)**: "
+                + "; ".join(observed)
+                + " (per-resource evidence below)"
+            )
+    risk = _check_risk(first)
+    if risk:
+        parts.append(f"**Why It Matters**: {risk}")
+    providers = _unique(m.cloud_provider for m in members)
+    if providers:
+        parts.append(f"**Cloud Provider**: {', '.join(providers)}")
+    accounts = _unique(m.cloud_account_uid for m in members)
+    if accounts:
+        parts.append(f"**Accounts**: {', '.join(accounts)}")
+    regions = _unique(m.cloud_region for m in members)
+    if regions:
+        parts.append(f"**Regions**: {', '.join(regions)}")
+    types = _unique(m.resource_type for m in members)
+    if types:
+        parts.append(f"**Resource Type**: {', '.join(types)}")
+    compliance = _unique(c for m in members for c in m.compliance_frameworks)
+    if compliance:
+        parts.append(f"**Compliance**: {', '.join(compliance)}")
+    parts.append(f"**Prowler Check**: {check_key(first)}")
+    label = "Resources to Review" if manual else "Failed Resources"
+    parts.append(f"**{label}**: {len(resources)}")
+
+    recommendation = ""
+    for member in members:
+        recommendation = extract_remediation(member.raw_data or {}) or ""
+        if recommendation:
+            break
+
+    return GroupedFinding(
+        key=key,
+        title=title,
+        severity=worst.severity,
+        description_parts=parts,
+        recommendation=recommendation,
+        references=_unique(
+            ref for m in members for ref in extract_references(m.raw_data or {})
+        ),
+        resources=list(resources.values()),
+        sources=members,
+        manual=manual,
+    )
+
+
+def group_findings(
+    ocsf_findings: List[OCSFFinding],
+    strategy: str = "check",
+) -> List[GroupedFinding]:
+    """Group Prowler FAIL (and MANUAL) results: one finding per group, many resources.
 
     - Only FAIL and MANUAL results are used; anything else (e.g. PASS) is ignored here
       too, so passed resources can never end up as affected assets.
@@ -443,94 +549,29 @@ def group_findings(ocsf_findings: List[OCSFFinding]) -> List[GroupedFinding]:
       "MANUAL: <control to verify>".
     - Each resource keeps its verbatim Prowler evidence.
     - Groups keep first-seen order; severity is the most severe in the group.
+
+    Strategies:
+      check          — same check across all accounts/regions/resources (default)
+      account-check  — same check within the same cloud account
+      resource-check — same check on the same resource identity
+      none           — no consolidation; one finding per OCSF record
     """
+    if strategy not in GROUPING_STRATEGIES:
+        raise ValueError(
+            f"Unknown grouping strategy {strategy!r}; "
+            f"expected one of {', '.join(GROUPING_STRATEGIES)}"
+        )
+
     groups: Dict[tuple, List[OCSFFinding]] = {}
     for finding in ocsf_findings:
         status = prowler_status(finding)
         if status not in ("FAIL", "MANUAL"):
             continue
-        groups.setdefault((check_key(finding), status == "MANUAL"), []).append(finding)
+        gk = _group_key(finding, strategy)
+        groups.setdefault((gk, status == "MANUAL"), []).append(finding)
 
     result: List[GroupedFinding] = []
     title_owner: Dict[str, tuple] = {}
     for group_id, members in groups.items():
-        key, manual = group_id
-        first = members[0]
-        # Rank by severity name, not severity_id, so this holds whatever ID mapping is used
-        worst = min(members, key=lambda f: _SEVERITY_RANK.get(f.severity, len(_SEVERITY_RANK)))
-
-        expected = check_title(first)
-        title = f"{MANUAL_PREFIX}{expected}" if manual else failure_title(members)
-        # Different checks can produce the same title; keep PlexTrac titles unique
-        if title_owner.setdefault(title, group_id) != group_id:
-            title = f"{title} ({key})"
-
-        resources: Dict[str, AffectedResource] = {}
-        for member in members:
-            res = _resource_for(member)
-            if res.name in resources:
-                existing = resources[res.name]
-                if res.detail and res.detail not in existing.detail:
-                    existing.detail = "; ".join(filter(None, [existing.detail, res.detail]))
-            else:
-                resources[res.name] = res
-
-        description = _check_description(first)
-        expectation = expected if not description else f"{expected}. {description}"
-        parts = []
-        if manual:
-            parts.append(MANUAL_NOTICE)
-            parts.append(f"**Control to Verify**: {expectation}")
-        else:
-            parts.append(f"**Security Control Expects**: {expectation}")
-            observed = _unique(failure_statement(m) for m in members)
-            if observed:
-                parts.append(
-                    "**Prowler Observed (FAIL)**: "
-                    + "; ".join(observed)
-                    + " (per-resource evidence below)"
-                )
-        risk = _check_risk(first)
-        if risk:
-            parts.append(f"**Why It Matters**: {risk}")
-        providers = _unique(m.cloud_provider for m in members)
-        if providers:
-            parts.append(f"**Cloud Provider**: {', '.join(providers)}")
-        accounts = _unique(m.cloud_account_uid for m in members)
-        if accounts:
-            parts.append(f"**Accounts**: {', '.join(accounts)}")
-        regions = _unique(m.cloud_region for m in members)
-        if regions:
-            parts.append(f"**Regions**: {', '.join(regions)}")
-        types = _unique(m.resource_type for m in members)
-        if types:
-            parts.append(f"**Resource Type**: {', '.join(types)}")
-        compliance = _unique(c for m in members for c in m.compliance_frameworks)
-        if compliance:
-            parts.append(f"**Compliance**: {', '.join(compliance)}")
-        parts.append(f"**Prowler Check**: {key}")
-        label = "Resources to Review" if manual else "Failed Resources"
-        parts.append(f"**{label}**: {len(resources)}")
-
-        recommendation = ""
-        for member in members:
-            recommendation = extract_remediation(member.raw_data or {}) or ""
-            if recommendation:
-                break
-
-        result.append(
-            GroupedFinding(
-                key=key,
-                title=title,
-                severity=worst.severity,
-                description_parts=parts,
-                recommendation=recommendation,
-                references=_unique(
-                    ref for m in members for ref in extract_references(m.raw_data or {})
-                ),
-                resources=list(resources.values()),
-                sources=members,
-                manual=manual,
-            )
-        )
+        result.append(_build_grouped(group_id, members, title_owner))
     return result
